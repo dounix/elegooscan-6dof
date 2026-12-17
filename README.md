@@ -83,7 +83,6 @@ cd E:\temp\spacemouse\elegooscan-6dof
 
 ## CI/CD, Supply-Chain Security & Releases
 
-- **DepsGuard (`arnica/depsguard`)**: [ci.yml](.github/workflows/ci.yml) and [release.yml](.github/workflows/release.yml) run `depsguard scan` on every build and release.
 - **Pinned GitHub Actions**: Every `uses:` reference is pinned to an immutable 40-character commit SHA and enforced in CI.
 - **Dependabot with Cooldown**: [.github/dependabot.yml](.github/dependabot.yml) monitors `github-actions` and `docker` with a 7-day release cooldown.
 - **Semantic Versioning**: Tracked in [VERSION](VERSION) starting at `0.0.1`; push a `v*.*.*` tag or run `workflow_dispatch` on the Release workflow.
