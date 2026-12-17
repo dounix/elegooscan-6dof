@@ -1,0 +1,101 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  depsguard:
+    name: Supply-chain check (DepsGuard + action pinning)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Verify all GitHub Actions are pinned to full commit SHAs
+        shell: bash
+        run: |
+          set -euo pipefail
+          bad=$(grep -rnE '^\s*-?\s*uses:\s*[^@]+@' .github/workflows/ \
+            | grep -vE '@[0-9a-f]{40}(\s|$|#)' || true)
+          if [ -n "$bad" ]; then
+            echo "ERROR: Unpinned GitHub Action reference(s) found:"
+            echo "$bad"
+            exit 1
+          fi
+          echo "All workflow actions are pinned to 40-character commit SHAs."
+
+      - name: Install and run arnica/depsguard
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/depsguard
+          gh release download \
+            --repo arnica/depsguard \
+            --pattern '*x86_64*linux*' \
+            --dir /tmp/depsguard
+          archive=$(find /tmp/depsguard -maxdepth 1 -type f \( -name '*.tar.gz' -o -name '*.tgz' -o -name '*.zip' \) | head -n 1)
+          if [ -n "$archive" ]; then
+            case "$archive" in
+              *.zip) unzip -q "$archive" -d /tmp/depsguard/bin ;;
+              *) mkdir -p /tmp/depsguard/bin && tar -xzf "$archive" -C /tmp/depsguard/bin ;;
+            esac
+            bin=$(find /tmp/depsguard/bin -type f -name 'depsguard' | head -n 1)
+          else
+            bin=$(find /tmp/depsguard -maxdepth 1 -type f | head -n 1)
+          fi
+          chmod +x "$bin"
+          "$bin" --version || true
+          mkdir -p /tmp/empty_bin
+          PATH=/tmp/empty_bin "$bin" scan
+
+  build-and-test:
+    name: Cross-compile Windows x64 + unit tests + import audit
+    needs:
+      - depsguard
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Build container image and compile Windows x64 binaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker build -t elegooscan-6dof-build container
+          docker run --rm \
+            -v "${GITHUB_WORKSPACE}:/src" \
+            elegooscan-6dof-build \
+            bash /src/scripts/container-build.sh
+
+      - name: Stage build artifacts and checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cp build/elegooscan_6dof.exe build/elegooscan_6dof.dll build/elegooscan_6dof.ini dist/
+          (cd dist && sha256sum elegooscan_6dof.exe elegooscan_6dof.dll elegooscan_6dof.ini > SHA256SUMS.txt)
+          cat dist/SHA256SUMS.txt
+
+      - name: Upload CI build artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: elegooscan_6dof-win64
+          path: dist/
+          retention-days: 14
